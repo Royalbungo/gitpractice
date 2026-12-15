@@ -1,49 +1,33 @@
 # Doomsday Survival
 
-A post-apocalyptic turn-based survival game written in C with [raylib](https://www.raylib.com/).
+A post-apocalyptic survival game written in C with raylib.
 
-The world ended a year ago. Scavenge supplies, ration food and water, keep your
-body warm, and hold on to your sanity. Every choice matters. Survive as many
-days as you can.
+Scavenge supplies, craft gear, and endure the wasteland. How many days can you last?
 
 ## Features
 
-- **Survival stats** — health, sanity, body temperature, fullness and hydration,
-  all tracked with live bars.
-- **Stockpile supplies** — food, water, medkits, fuel, clothes, ammo and scrap.
-  Search the ruins to find more; craft clothes and ammo from scrap.
-- **Random events** — 16 encounters (raiders, blizzards, supply caches, lost
-  survivors, feral dogs...), many with a meaningful choice between two options.
-- **Day/night cycle** — spend 3 action points per day, then end the day and
-  endure the cold, hunger and thirst of the night.
-- **Weather system** — clear, cloudy, rain, snow and storm, each affecting your
-  body temperature.
-- **Game over & restart** — die from injury or lose yourself to madness; your
-  best run is tracked.
+- **Turn-based survival**: 3 action points per day, day/night cycle
+- **Location-based scavenging**: choose where to search — Supermarket, Gas Station, Abandoned Community, Ruined Clinic, or Warehouse. Each location has its own loot table and risk level.
+- **Survival stats**: Health, Sanity, Body Temperature, Fullness, Hydration
+- **Multiple food & drink types**: canned food, snacks, hot meals; clean water, soda, coffee
+- **Warmth gear**: clothes, blankets, and shelters reduce night cold — view them in the GEAR panel
+- **Crafting**: clothes, ammo, blankets, medkits, cooked meals, coffee, and shelters
+- **Random events**: 16 events with choices — raiders, blizzards, supply caches, survivors...
+- **Hover tooltips**: every button shows its stat effects before you click
+- **Weather system**: clear, cloudy, rain, snow, storms affect temperature
+- **Score**: days survived, with best-run tracking
 
 ## Build
 
-Requires a local raylib build (headers + `libraylib.a`) at `~/raylib-5.5`.
+Requires raylib 5.5 built from source (headers + `libraylib.a` in `~/raylib-5.5/src`).
 
 ```sh
-make        # builds ./survival
-./survival  # run it
+make
+./survival
 ```
 
-If you build raylib from source:
+Binary is ~1.4 MB (limit: 5 MB).
 
-```sh
-cd ~/raylib-5.5/src && make PLATFORM=PLATFORM_DESKTOP
-```
+## Controls
 
-## How to play
-
-- **SEARCH** — scavenge the ruins for random supplies (may trigger events).
-- **EAT / DRINK** — restore fullness and hydration.
-- **REST** — recover sanity and a little health.
-- **MAKE FIRE** — burn fuel for warmth; a fire softens the night cold.
-- **HEAL** — use a medkit to restore health.
-- **CRAFT** — turn scrap into warm clothes or bullets.
-- **END DAY** — advance to the next morning; the night drains your stats.
-
-Keep your health and sanity above zero. When either hits zero, the run ends.
+Mouse only. Click action buttons; hover for stat previews.
