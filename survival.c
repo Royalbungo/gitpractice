@@ -13,6 +13,7 @@
 #define SCREEN_W 960
 #define SCREEN_H 540
 #define MAX_AP 3
+#define PROLOGUE_AP 6
 #define MAX_LOG 6
 
 typedef enum { ST_MENU, ST_PLAY, ST_EVENT, ST_CRAFT, ST_OVER,
@@ -40,6 +41,7 @@ typedef struct {
     int curEvent, curLoc;
     int overReason;
     int bestDay;
+    int prologue, prologueHint;
 } Game;
 
 static Game g;
@@ -240,13 +242,16 @@ static void startGame(void) {
     int best = g.bestDay;
     memset(&g, 0, sizeof(g));
     g.bestDay = best;
-    g.state = ST_PLAY; g.day = 1; g.ap = MAX_AP;
+    g.state = ST_PLAY;
+    g.prologue = 1; g.day = 0; g.ap = PROLOGUE_AP;
     g.st.health = 100; g.st.sanity = 100; g.st.temp = 55;
     g.st.food = 70; g.st.water = 70;
     g.inv.food[0] = 3; g.inv.drink[0] = 3; g.inv.medkit = 1;
     g.inv.fuel = 2; g.inv.cloth = 0; g.inv.ammo = 2; g.inv.scrap = 2;
     g.weather = W_CLEAR;
-    addLog("Day 1. The world ended a year ago. You must endure.");
+    addLog("PROLOGUE: The world ended a year ago. You are alone.");
+    addLog("Scavenge supplies first - you have %d action points.", PROLOGUE_AP);
+    addLog("When you are ready, press BEGIN SURVIVAL to start Day 1.");
 }
 static void triggerEvent(int idx) { g.curEvent = idx; g.state = ST_EVENT; }
 static void triggerRandomEvent(void) { triggerEvent(randInt(0, EVENT_COUNT - 1)); }
@@ -373,6 +378,24 @@ static int nightColdAmount(void) {
     if (reduce < 0.30f) reduce = 0.30f;
     return (int)(base * reduce + 0.5f);
 }
+/* weather temperature effect on the body (clothes and shelter soften it) */
+static void applyWeatherTemp(void) {
+    int wTemp = 0;
+    switch (g.weather) {
+        case W_CLEAR:  wTemp = 5;  break;
+        case W_CLOUDY: wTemp = 0;  break;
+        case W_RAIN:   wTemp = -8; break;
+        case W_SNOW:   wTemp = -15; break;
+        case W_STORM:  wTemp = -10; break;
+    }
+    if (wTemp < 0) {
+        float r = 1.0f - clampf(g.inv.cloth * 0.10f, 0, 0.35f);
+        if (g.inv.shelter > 0) r -= 0.10f;
+        if (r < 0.4f) r = 0.4f;
+        wTemp = (int)(wTemp * r);
+    }
+    applyStats(0, 0, wTemp, 0, 0);
+}
 static void endDay(void) {
     int nightCold = nightColdAmount();
     applyStats(0, 0, -nightCold, -12, -14);
@@ -396,23 +419,19 @@ static void endDay(void) {
 
     g.day++; g.ap = MAX_AP; g.fire = 0;
     g.weather = (Weather)randInt(0, 4);
-    int wTemp = 0;
-    switch (g.weather) {
-        case W_CLEAR:  wTemp = 5;  break;
-        case W_CLOUDY: wTemp = 0;  break;
-        case W_RAIN:   wTemp = -8; break;
-        case W_SNOW:   wTemp = -15; break;
-        case W_STORM:  wTemp = -10; break;
-    }
-    if (wTemp < 0) {
-        float r = 1.0f - clampf(g.inv.cloth * 0.10f, 0, 0.35f);
-        if (g.inv.shelter > 0) r -= 0.10f;
-        if (r < 0.4f) r = 0.4f;
-        wTemp = (int)(wTemp * r);
-    }
-    applyStats(0, 0, wTemp, 0, 0);
+    applyWeatherTemp();
     addLog("Day %d. Weather: %s.", g.day, WEATHER_NAME[g.weather]);
     if (randInt(0, 100) < 25) triggerRandomEvent();
+}
+
+/* leave the prologue and start the real survival */
+static void beginSurvival(void) {
+    g.prologue = 0;
+    g.day = 1;
+    g.ap = MAX_AP;
+    g.weather = (Weather)randInt(0, 4);
+    applyWeatherTemp();
+    addLog("Day 1. The real fight begins. Weather: %s.", WEATHER_NAME[g.weather]);
 }
 
 /* ================= VISUAL STYLE ================= */
@@ -706,16 +725,24 @@ static void drawHeader(void) {
     DrawRectangleGradientV(0, 0, SCREEN_W, 56, C_PANEL2, C_PANEL);
     DrawRectangle(0, 54, SCREEN_W, 2, ColorAlpha(C_AMBER, 0.4f));
     glowText("DOOMSDAY SURVIVAL", 16, 17, 22, C_AMBER);
-    char dayBuf[32]; sprintf(dayBuf, "DAY %d", g.day);
-    int dw = MeasureText(dayBuf, 24);
-    glowText(dayBuf, (SCREEN_W - dw) / 2, 16, 24, C_TEXT);
+    if (g.prologue) {
+        int dw = MeasureText("PROLOGUE", 24);
+        glowText("PROLOGUE", (SCREEN_W - dw) / 2, 16, 24, C_AMBER);
+    } else {
+        char dayBuf[32]; sprintf(dayBuf, "DAY %d", g.day);
+        int dw = MeasureText(dayBuf, 24);
+        glowText(dayBuf, (SCREEN_W - dw) / 2, 16, 24, C_TEXT);
+    }
     /* weather */
     weatherIcon(SCREEN_W - 210, 28);
     DrawText(WEATHER_NAME[g.weather], SCREEN_W - 196, 21, 15, C_DIM);
-    /* AP pips */
-    DrawText("AP", SCREEN_W - 96, 21, 14, C_DIM);
-    for (int i = 0; i < MAX_AP; i++) {
-        int px = SCREEN_W - 70 + i * 18;
+    /* AP pips (prologue grants extra points) */
+    int nPips = g.prologue ? PROLOGUE_AP : MAX_AP;
+    int sp = nPips > 3 ? 14 : 18;
+    int px0 = SCREEN_W - 24 - (nPips - 1) * sp;
+    DrawText("AP", px0 - 28, 21, 14, C_DIM);
+    for (int i = 0; i < nPips; i++) {
+        int px = px0 + i * sp;
         if (i < g.ap) { DrawCircleGradient(px, 28, 7, ColorAlpha(C_AMBER, 0.6f), ColorAlpha(C_AMBER, 0)); DrawCircle(px, 28, 4.5f, C_AMBER); }
         else DrawCircleLines(px, 28, 4.5f, C_EDGE);
     }
@@ -798,8 +825,17 @@ static void drawActions(void) {
             "Health +30. Uses 1 medkit.", 5)) actHeal();
     if (btn((Rectangle){ x0 + 2 * (bw + gap), y1, bw, bh }, "CRAFT", 16, (Color){ 50, 62, 62, 255 }, can,
             "Craft clothes, ammo, blankets, meals and more.", 6)) actCraftOpen();
-    if (btn((Rectangle){ x0 + 3 * (bw + gap), y1, bw, bh }, "END DAY", 16, (Color){ 94, 72, 40, 255 }, g.state == ST_PLAY,
-            "Sleep. The night drains food, water and warmth.", 7)) endDay();
+    if (g.prologue) {
+        Rectangle bs = { x0 + 3 * (bw + gap), y1, bw, bh };
+        bool go = btn(bs, "BEGIN SURVIVAL", 14, (Color){ 70, 92, 55, 255 }, g.state == ST_PLAY,
+                "Start Day 1 with fresh action points. You can begin anytime.", 7);
+        float pulse = 0.5f + 0.5f * sinf(GetTime() * 2.4f);
+        DrawRectangleRoundedLinesEx(bs, 0.14f, 10, 1 + pulse, ColorAlpha(C_AMBER, 0.25f + 0.3f * pulse));
+        if (go) beginSurvival();
+    } else {
+        if (btn((Rectangle){ x0 + 3 * (bw + gap), y1, bw, bh }, "END DAY", 16, (Color){ 94, 72, 40, 255 }, g.state == ST_PLAY,
+                "Sleep. The night drains food, water and warmth.", 7)) endDay();
+    }
 }
 
 /* ================= OVERLAY SCREENS ================= */
@@ -945,7 +981,7 @@ static void drawMenu(float t) {
 
     float pulse = 0.5f + 0.5f * sinf(t * 2.4f);
     Rectangle sb = { (SCREEN_W - 220) / 2, 356, 220, 56 };
-    if (btn(sb, "START", 22, (Color){ 62, 74, 50, 255 }, true, "Begin your survival.", 40)) startGame();
+    if (btn(sb, "START", 22, (Color){ 62, 74, 50, 255 }, true, "Start with a prologue scavenging phase.", 40)) startGame();
     if (hoverA[40] < 0.05f)
         DrawRectangleRoundedLinesEx(sb, 0.14f, 10, 1 + pulse, ColorAlpha(C_AMBER, 0.25f + 0.3f * pulse));
 
@@ -968,7 +1004,9 @@ static void drawGameOver(void) {
     glowText(titles[g.overReason], (SCREEN_W - tw) / 2, (int)(168 + oy), 32, (Color){ 226, 100, 76, 255 });
     int dw = MeasureText(descs[g.overReason], 14);
     DrawText(descs[g.overReason], (SCREEN_W - dw) / 2, (int)(218 + oy), 14, C_TEXT);
-    char buf[64]; sprintf(buf, "You survived %d day%s.", g.day, g.day > 1 ? "s" : "");
+    char buf[64];
+    if (g.day == 0) sprintf(buf, "You fell during the prologue.");
+    else sprintf(buf, "You survived %d day%s.", g.day, g.day > 1 ? "s" : "");
     int bw2 = MeasureText(buf, 18);
     DrawText(buf, (SCREEN_W - bw2) / 2, (int)(254 + oy), 18, C_TEXT);
     sprintf(buf, "Best run: %d days", g.bestDay);
@@ -999,6 +1037,11 @@ int main(void) {
                 g.state == ST_EAT || g.state == ST_DRINK || g.state == ST_GEAR || g.state == ST_OVER)
                 eventT = 0;
             prevState = g.state;
+        }
+        /* prologue: hint once when out of action points */
+        if (g.prologue && g.ap <= 0 && !g.prologueHint) {
+            g.prologueHint = 1;
+            addLog("Out of action points. Press BEGIN SURVIVAL to start Day 1.");
         }
         /* animate stat bars */
         disp[0] = flerp(disp[0], g.st.health, 0.18f);
