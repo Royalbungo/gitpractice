@@ -1,21 +1,36 @@
-# Doomsday Survival
+# Doomsday: Extreme Cold
 
-A post-apocalyptic survival game written in C with raylib.
+A post-apocalyptic cold-survival game written in C with raylib.
 
-Scavenge supplies, craft gear, and endure the wasteland. How many days can you last?
+The coldest winter in history is coming. Stockpile supplies, keep your group
+alive, and see how many days you can endure before the extreme cold arrives.
 
 ## Features
 
-- **Turn-based survival**: 3 action points per day, day/night cycle
-- **Location-based scavenging**: choose where to search — Supermarket, Gas Station, Abandoned Community, Ruined Clinic, or Warehouse. Each location has its own loot table and risk level.
-- **Survival stats**: Health, Sanity, Body Temperature, Fullness, Hydration
-- **Multiple food & drink types**: canned food, snacks, hot meals; clean water, soda, coffee
-- **Warmth gear**: clothes, blankets, and shelters reduce night cold — view them in the GEAR panel
-- **Crafting**: clothes, ammo, blankets, medkits, cooked meals, coffee, and shelters
-- **Random events**: 16 events with choices — raiders, blizzards, supply caches, survivors...
-- **Hover tooltips**: every button shows its stat effects before you click
-- **Weather system**: clear, cloudy, rain, snow, storms affect temperature
-- **Score**: days survived, with best-run tracking
+- **Extreme-cold countdown**: a global timer counts down to the arrival of the
+  lethal cold. Once it hits, nights become deadly.
+- **Hour-based time**: every action costs action points *and* hours. Search a
+  location, rest, or craft — the clock keeps moving, and night always comes.
+- **Prologue scavenging phase**: start with extra action points to stockpile
+  before Day 1 begins.
+- **Location-based scavenging**: choose where to search — Supermarket,
+  Pharmacy, Gas Station, Warehouse, or Apartment Block. Each has its own loot
+  table, risk level, and time cost.
+- **Survival stats**: Health, Sanity, Body Temperature, Fullness, Hydration.
+- **Money & storage**: scavenge cash, trade at the market, and manage a
+  limited storage capacity.
+- **Companion system**: recruit survivors. They eat extra each night but slow
+  sanity drain and help while scavenging. Keep their affinity up or they steal
+  and leave.
+- **Multiple food & drink types**: canned food, snacks, hot meals; water,
+  soda, coffee.
+- **Warmth gear & crafting**: clothes, blankets, shelters, thermal packs, and
+  ammo — view owned gear in the GEAR panel.
+- **Random events**: 16 choice-driven events — raiders, stranded families,
+  supply caches, avalanches...
+- **Weather system**: clear, cloudy, rain, snow, storms affect temperature.
+- **Hover tooltips**: every button shows its stat effects before you click.
+- **Score**: days survived, with best-run tracking.
 
 ## Build
 
@@ -26,8 +41,9 @@ make
 ./survival
 ```
 
-Binary is ~1.4 MB (limit: 5 MB).
+Binary is ~1 MB (limit: 5 MB).
 
 ## Controls
 
-Mouse only. Click action buttons; hover for stat previews.
+Mouse only. Click action buttons; hover for stat previews. Press `Esc` to
+close an overlay.
