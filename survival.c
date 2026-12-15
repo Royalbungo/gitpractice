@@ -415,28 +415,52 @@ static void endDay(void) {
     if (randInt(0, 100) < 25) triggerRandomEvent();
 }
 
-/* ---- drawing helpers ---- */
-static Color C_BG    = { 22, 24, 29, 255 };
-static Color C_PANEL = { 33, 36, 44, 255 };
-static Color C_EDGE  = { 55, 60, 72, 255 };
-static Color C_AMBER = { 232, 164, 62, 255 };
-static Color C_TEXT  = { 214, 210, 200, 255 };
-static Color C_DIM   = { 130, 128, 122, 255 };
+/* ================= VISUAL STYLE ================= */
+static Color C_BG1    = { 15, 17, 25, 255 };
+static Color C_BG2    = { 27, 29, 40, 255 };
+static Color C_PANEL  = { 30, 33, 45, 255 };
+static Color C_PANEL2 = { 40, 44, 58, 255 };
+static Color C_EDGE   = { 64, 70, 90, 255 };
+static Color C_AMBER  = { 235, 168, 66, 255 };
+static Color C_TEXT   = { 224, 220, 210, 255 };
+static Color C_DIM    = { 140, 138, 132, 255 };
+static Color C_DARK   = { 12, 13, 18, 255 };
+static float flerp(float a, float b, float t) { return a + (b - a) * t; }
+
+static float disp[5];     /* animated stat bar values */
+static float hoverA[64];  /* per-button hover glow animation */
+static float eventT = 0;  /* overlay slide-in progress */
+static int prevState = ST_MENU;
 
 static char g_tip[160];
 static bool g_tipShow;
 
-static int btn(Rectangle r, const char *text, int fontSize, Color base, bool enabled, const char *tip) {
+static void panel(Rectangle r) {
+    DrawRectangleRounded(r, 0.06f, 10, C_PANEL);
+    DrawRectangleRoundedLinesEx(r, 0.06f, 10, 1.5f, C_EDGE);
+}
+static void glowText(const char *text, int x, int y, int size, Color col) {
+    DrawText(text, x + 2, y + 2, size, (Color){ 0, 0, 0, 120 });
+    DrawText(text, x, y, size, col);
+}
+static int btn(Rectangle r, const char *text, int fontSize, Color base, bool enabled, const char *tip, int id) {
+    if (id < 0 || id >= 64) id = 0;
     Vector2 m = GetMousePosition();
     bool hover = enabled && CheckCollisionPointRec(m, r);
-    Color fill = hover ? ColorBrightness(base, 0.25f) : base;
-    if (!enabled) fill = (Color){ 40, 42, 48, 255 };
-    DrawRectangleRec(r, fill);
-    DrawRectangleLinesEx(r, 1.5f, enabled ? C_AMBER : C_EDGE);
+    hoverA[id] = flerp(hoverA[id], hover ? 1.0f : 0.0f, 0.3f);
+    float h = hoverA[id];
+    Color fill = enabled ? ColorLerp(base, ColorBrightness(base, 0.4f), h)
+                         : (Color){ 36, 38, 46, 255 };
+    DrawRectangleRounded(r, 0.14f, 10, fill);
+    if (enabled) {
+        Color bc = h > 0.05f ? ColorAlpha(C_AMBER, 0.35f + 0.6f * h) : ColorAlpha(C_AMBER, 0.45f);
+        DrawRectangleRoundedLinesEx(r, 0.14f, 10, 1.5f + h, bc);
+    } else {
+        DrawRectangleRoundedLinesEx(r, 0.14f, 10, 1.5f, C_EDGE);
+    }
     int tw = MeasureText(text, fontSize);
     DrawText(text, (int)(r.x + (r.width - tw) / 2),
-             (int)(r.y + (r.height - fontSize) / 2), fontSize,
-             enabled ? C_TEXT : C_DIM);
+             (int)(r.y + (r.height - fontSize) / 2), fontSize, enabled ? C_TEXT : C_DIM);
     if (hover && tip && tip[0]) { g_tipShow = true; snprintf(g_tip, sizeof(g_tip), "%s", tip); }
     return enabled && hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
@@ -444,214 +468,380 @@ static void drawTooltip(void) {
     if (!g_tipShow) return;
     Vector2 m = GetMousePosition();
     int fs = 13, tw = MeasureText(g_tip, fs);
-    int bw = tw + 16, bh = fs + 12;
-    float x = m.x + 14, y = m.y + 16;
+    int bw = tw + 18, bh = fs + 14;
+    float x = m.x + 14, y = m.y + 18;
     if (x + bw > SCREEN_W) x = SCREEN_W - bw - 4;
-    if (y + bh > SCREEN_H) y = m.y - bh - 8;
+    if (y + bh > SCREEN_H) y = m.y - bh - 10;
     if (x < 4) x = 4; if (y < 4) y = 4;
-    DrawRectangle((int)x, (int)y, bw, bh, (Color){ 12, 12, 16, 240 });
-    DrawRectangleLines((int)x, (int)y, bw, bh, C_AMBER);
-    DrawText(g_tip, (int)x + 8, (int)y + 6, fs, C_TEXT);
+    DrawRectangleRounded((Rectangle){ x, y, bw, bh }, 0.2f, 6, (Color){ 10, 10, 14, 245 });
+    DrawRectangleRoundedLinesEx((Rectangle){ x, y, bw, bh }, 0.2f, 6, 1.5f, ColorAlpha(C_AMBER, 0.8f));
+    DrawText(g_tip, (int)x + 9, (int)y + 7, fs, C_TEXT);
 }
-static void drawBar(int x, int y, int w, int h, float val, Color col, const char *label) {
-    DrawText(label, x, y - 2, 14, C_DIM);
-    DrawRectangle(x, y + 14, w, h, (Color){ 18, 19, 23, 255 });
-    DrawRectangle(x + 1, y + 15, (int)((w - 2) * val / 100.0f), h - 2, col);
-    DrawRectangleLines(x, y + 14, w, h, C_EDGE);
+/* stat icons: 0 heart, 1 mind, 2 thermometer, 3 bowl, 4 droplet */
+static void statIcon(int type, float x, float y, Color col) {
+    switch (type) {
+        case 0: /* heart */
+            DrawCircle((int)(x + 3), (int)(y + 3), 3, col);
+            DrawCircle((int)(x + 7), (int)(y + 3), 3, col);
+            DrawTriangle((Vector2){ x, y + 4 }, (Vector2){ x + 10, y + 4 }, (Vector2){ x + 5, y + 11 }, col);
+            break;
+        case 1: /* mind: ring + dot */
+            DrawCircleLines((int)(x + 5), (int)(y + 5), 5, col);
+            DrawCircle((int)(x + 5), (int)(y + 5), 2, col);
+            break;
+        case 2: /* thermometer */
+            DrawRectangleRounded((Rectangle){ x + 3, y, 4, 8 }, 0.5f, 2, col);
+            DrawCircle((int)(x + 5), (int)(y + 9), 3, col);
+            break;
+        case 3: /* bowl */
+            DrawCircleSector((Vector2){ x + 5, y + 3 }, 5, 0, 180, 12, col);
+            DrawRectangle((int)x, (int)(y + 8), 10, 2, col);
+            break;
+        case 4: /* droplet */
+            DrawTriangle((Vector2){ x + 5, y }, (Vector2){ x + 1, y + 6 }, (Vector2){ x + 9, y + 6 }, col);
+            DrawCircle((int)(x + 5), (int)(y + 6), 4, col);
+            break;
+    }
+}
+static void drawBar(int x, int y, int w, float val, float dv, Color col, const char *label, int icon) {
+    statIcon(icon, x, y - 3, col);
+    DrawText(label, x + 16, y - 2, 13, C_DIM);
     char buf[16]; sprintf(buf, "%d", (int)(val + 0.5f));
-    DrawText(buf, x + w + 8, y + 12, 15, C_TEXT);
+    int tw = MeasureText(buf, 14);
+    DrawText(buf, x + w - tw, y - 2, 14, C_TEXT);
+    Rectangle tr = { x, y + 14, w, 12 };
+    DrawRectangleRounded(tr, 0.5f, 6, C_DARK);
+    float fw = (w - 2) * clampf(dv, 0, 100) / 100.0f;
+    if (fw > 3) {
+        DrawRectangleRounded((Rectangle){ x + 1, y + 15, fw, 10 }, 0.5f, 5, col);
+        DrawRectangleRounded((Rectangle){ x + 1, y + 15, fw, 4 }, 0.5f, 3, ColorAlpha(ColorBrightness(col, 0.45f), 0.55f));
+    }
+    DrawRectangleRoundedLinesEx(tr, 0.5f, 6, 1, C_EDGE);
 }
 static Color tempColor(float t) {
-    if (t < 25) return (Color){ 90, 130, 220, 255 };
-    if (t < 35) return (Color){ 120, 170, 220, 255 };
-    if (t <= 75) return (Color){ 235, 150, 70, 255 };
-    return (Color){ 220, 90, 60, 255 };
+    if (t < 25) return (Color){ 96, 140, 225, 255 };
+    if (t < 35) return (Color){ 130, 175, 225, 255 };
+    if (t <= 75) return (Color){ 240, 155, 70, 255 };
+    return (Color){ 225, 92, 60, 255 };
 }
 
-/* ---- scene ---- */
+/* ================= SCENE ================= */
 static void drawScene(Rectangle r, float t) {
     BeginScissorMode((int)r.x, (int)r.y, (int)r.width, (int)r.height);
-    Color skyTop = (Color){ 30, 32, 44, 255 }, skyBot = (Color){ 70, 58, 52, 255 };
-    if (g.weather == W_SNOW)  { skyTop = (Color){ 58, 62, 74, 255 }; skyBot = (Color){ 110, 112, 118, 255 }; }
-    if (g.weather == W_RAIN)  { skyTop = (Color){ 34, 38, 48, 255 }; skyBot = (Color){ 60, 62, 66, 255 }; }
-    if (g.weather == W_STORM) { skyTop = (Color){ 40, 52, 40, 255 }; skyBot = (Color){ 80, 90, 60, 255 }; }
-    DrawRectangleRec(r, skyTop);
-    for (int i = 0; i < 40; i++) {
-        float f = i / 40.0f;
-        Color c = { (unsigned char)(skyTop.r + (skyBot.r - skyTop.r) * f),
-                    (unsigned char)(skyTop.g + (skyBot.g - skyTop.g) * f),
-                    (unsigned char)(skyTop.b + (skyBot.b - skyTop.b) * f), 255 };
-        DrawRectangle((int)r.x, (int)(r.y + r.height * 0.55f * f),
-                      (int)r.width, (int)(r.height * 0.55f / 40.0f) + 1, c);
+
+    /* sky gradient by weather */
+    Color skyTop = { 26, 28, 42, 255 }, skyBot = { 74, 58, 50, 255 };
+    switch (g.weather) {
+        case W_CLOUDY: skyTop = (Color){ 34, 36, 46, 255 }; skyBot = (Color){ 66, 62, 60, 255 }; break;
+        case W_RAIN:   skyTop = (Color){ 30, 34, 46, 255 }; skyBot = (Color){ 54, 58, 66, 255 }; break;
+        case W_SNOW:   skyTop = (Color){ 56, 60, 74, 255 }; skyBot = (Color){ 116, 118, 126, 255 }; break;
+        case W_STORM:  skyTop = (Color){ 34, 44, 38, 255 }; skyBot = (Color){ 70, 82, 58, 255 }; break;
+        default: break;
     }
-    DrawCircle((int)(r.x + r.width * 0.78f), (int)(r.y + r.height * 0.22f), 22,
-               g.weather == W_CLEAR ? (Color){ 226, 190, 120, 160 } : (Color){ 150, 150, 150, 60 });
-    int baseY = (int)(r.y + r.height * 0.78f);
-    Color bld = (Color){ 16, 17, 22, 255 };
-    int xs[] = { 0, 60, 130, 210, 280, 360, 430, 500, 570 };
-    int hs[] = { 90, 140, 70, 120, 60, 150, 95, 130, 75 };
-    int ws[] = { 55, 65, 75, 66, 76, 65, 66, 66, 90 };
-    for (int i = 0; i < 9; i++) {
-        int bx = (int)r.x + xs[i] * ((int)r.width / 660);
-        int bw = ws[i] * ((int)r.width / 660);
-        int bh = hs[i];
-        DrawRectangle(bx, baseY - bh, bw, bh, bld);
-        DrawRectangle(bx + bw / 3, baseY - bh - 10, bw / 4, 10, bld);
-        for (int wy = baseY - bh + 12; wy < baseY - 12; wy += 18)
-            for (int wx = bx + 8; wx < bx + bw - 8; wx += 16)
-                if ((wx * 7 + wy * 13) % 5 == 0)
-                    DrawRectangle(wx, wy, 6, 8, (Color){ 90, 80, 50, 120 });
-    }
-    DrawRectangle((int)r.x, baseY, (int)r.width, (int)(r.y + r.height - baseY), (Color){ 44, 40, 36, 255 });
-    DrawRectangle((int)r.x, baseY, (int)r.width, 3, (Color){ 60, 55, 48, 255 });
-    if (g.fire) {
-        int fx = (int)(r.x + r.width * 0.30f), fy = baseY + 14;
-        DrawRectangle(fx - 14, fy + 6, 28, 5, (Color){ 70, 50, 35, 255 });
-        for (int i = 0; i < 5; i++) {
-            float fl = sinf(t * 9 + i * 1.7f) * 3;
-            int fh = 16 + i * 4 + (int)fl;
-            Color fc = i < 2 ? (Color){ 250, 220, 120, 230 } : (Color){ 240, 130, 40, 200 };
-            DrawRectangle(fx - 6 + i * 3, fy - fh, 5, fh, fc);
+    DrawRectangleGradientV((int)r.x, (int)r.y, (int)r.width, (int)r.height, skyTop, skyBot);
+
+    /* stars on clear nights */
+    if (g.weather == W_CLEAR || g.weather == W_CLOUDY) {
+        for (int i = 0; i < 46; i++) {
+            float sx = r.x + fmodf(i * 137.5f, r.width);
+            float sy = r.y + fmodf(i * 61.8f, r.height * 0.5f);
+            float tw = 0.35f + 0.65f * fabsf(sinf(t * 1.6f + i * 2.1f));
+            DrawCircle((int)sx, (int)sy, 1, ColorAlpha((Color){ 235, 235, 245, 255 }, tw * 0.7f));
         }
-        DrawCircle(fx, fy - 24, 26 + (int)(sinf(t * 6) * 3), (Color){ 250, 180, 80, 36 });
     }
+    /* moon / sun disc */
+    int mx = (int)(r.x + r.width * 0.80f), my = (int)(r.y + r.height * 0.20f);
+    if (g.weather == W_CLEAR) {
+        DrawCircleGradient(mx, my, 34, ColorAlpha((Color){ 240, 210, 140, 255 }, 0.5f), ColorAlpha((Color){ 240, 210, 140, 255 }, 0));
+        DrawCircle(mx, my, 16, (Color){ 236, 214, 160, 255 });
+        DrawCircle(mx - 5, my - 4, 3, (Color){ 214, 192, 140, 255 });
+        DrawCircle(mx + 6, my + 5, 2, (Color){ 214, 192, 140, 255 });
+    } else {
+        DrawCircleGradient(mx, my, 30, ColorAlpha((Color){ 160, 160, 165, 255 }, 0.25f), ColorAlpha((Color){ 160, 160, 165, 255 }, 0));
+        DrawCircle(mx, my, 13, (Color){ 150, 150, 155, 200 });
+    }
+
+    int baseY = (int)(r.y + r.height * 0.80f);
+
+    /* far skyline silhouette */
+    float sc = r.width / 660.0f;
+    Color far = ColorLerp(skyBot, (Color){ 10, 11, 16, 255 }, 0.55f);
+    int fx[] = { 0, 70, 150, 240, 330, 420, 520, 600 };
+    int fh[] = { 60, 95, 55, 85, 50, 100, 65, 80 };
+    for (int i = 0; i < 8; i++) {
+        int bx = (int)(r.x + fx[i] * sc);
+        int bw = (int)(60 * sc);
+        DrawRectangle(bx, baseY - fh[i], bw, fh[i], far);
+    }
+
+    /* near ruined buildings */
+    Color bld = (Color){ 18, 19, 26, 255 };
+    Color bldLit = (Color){ 26, 27, 36, 255 };
+    int xs[]  = { 0, 62, 132, 212, 282, 362, 432, 502, 572 };
+    int hs[]  = { 92, 142, 72, 122, 62, 152, 96, 132, 76 };
+    int ws[]  = { 56, 66, 76, 66, 78, 66, 66, 66, 90 };
+    for (int i = 0; i < 9; i++) {
+        int bx = (int)(r.x + xs[i] * sc);
+        int bw = (int)(ws[i] * sc);
+        int bh = hs[i];
+        DrawRectangle(bx, baseY - bh, bw, bh, i % 2 ? bld : bldLit);
+        /* broken roof notch */
+        DrawRectangle(bx + bw / 3, baseY - bh - 9, bw / 4, 9, i % 2 ? bld : bldLit);
+        /* jagged top edge */
+        DrawRectangle(bx + bw - 10, baseY - bh - 5, 10, 5, skyBot);
+        /* windows, some lit and flickering */
+        for (int wy = baseY - bh + 12; wy < baseY - 12; wy += 17)
+            for (int wx = bx + 7; wx < bx + bw - 8; wx += 15) {
+                int seed = (wx * 7 + wy * 13) % 6;
+                if (seed == 0) {
+                    float fl = 0.5f + 0.5f * fabsf(sinf(t * 2.5f + wx));
+                    DrawRectangle(wx, wy, 6, 8, ColorAlpha((Color){ 235, 180, 90, 255 }, 0.35f + 0.4f * fl));
+                } else if (seed == 1) {
+                    DrawRectangle(wx, wy, 6, 8, (Color){ 60, 62, 74, 255 });
+                }
+            }
+    }
+
+    /* ground */
+    DrawRectangleGradientV((int)r.x, baseY, (int)r.width, (int)(r.y + r.height - baseY),
+                           (Color){ 48, 43, 38, 255 }, (Color){ 30, 27, 24, 255 });
+    DrawRectangle((int)r.x, baseY, (int)r.width, 2, (Color){ 66, 60, 52, 255 });
+    /* rubble */
+    for (int i = 0; i < 26; i++) {
+        int gx = (int)r.x + (i * 53) % (int)r.width;
+        int gy = baseY + 6 + (i * 29) % ((int)(r.y + r.height - baseY) - 8);
+        DrawRectangle(gx, gy, 3 + i % 4, 2, (Color){ 70, 64, 56, 200 });
+    }
+
+    /* campfire */
+    if (g.fire) {
+        int fx2 = (int)(r.x + r.width * 0.30f), fy = baseY + 16;
+        DrawCircleGradient(fx2, fy - 8, 40, ColorAlpha((Color){ 250, 170, 70, 255 }, 0.28f), ColorAlpha((Color){ 250, 170, 70, 255 }, 0));
+        /* logs */
+        DrawRectangleRounded((Rectangle){ fx2 - 16, fy + 4, 32, 6 }, 0.5f, 3, (Color){ 74, 52, 34, 255 });
+        DrawRectangleRounded((Rectangle){ fx2 - 12, fy + 1, 24, 5 }, 0.5f, 3, (Color){ 90, 64, 42, 255 });
+        /* flames */
+        for (int i = 0; i < 5; i++) {
+            float sway = sinf(t * 8 + i * 1.7f) * 3;
+            int fh2 = 16 + i * 4 + (int)(sinf(t * 11 + i) * 3);
+            Color fc = i < 2 ? (Color){ 252, 224, 130, 235 } : (Color){ 242, 132, 42, 210 };
+            DrawRectangle(fx2 - 7 + i * 3, fy - fh2, 5, fh2, fc);
+            DrawRectangle(fx2 - 7 + i * 3 + sway * 0.4, fy - fh2 - 3, 4, 4, fc);
+        }
+        /* rising sparks */
+        for (int i = 0; i < 6; i++) {
+            float sp = fmodf(t * 26 + i * 13, 46);
+            float sx = fx2 + sinf(t * 3 + i * 2) * 7;
+            DrawCircle((int)sx, (int)(fy - 12 - sp), 1.5f, ColorAlpha((Color){ 250, 190, 90, 255 }, 1 - sp / 46));
+        }
+    }
+
+    /* weather particles */
     if (g.weather == W_RAIN || g.weather == W_STORM) {
-        for (int i = 0; i < 40; i++) {
-            float px = fmodf(i * 97.3f + t * 260, (float)r.width);
-            float py = fmodf(i * 53.7f + t * 420, (float)r.height);
-            DrawLine((int)(r.x + px), (int)(r.y + py), (int)(r.x + px) - 3, (int)(r.y + py) + 10,
-                     (Color){ 140, 160, 190, 110 });
+        int n = g.weather == W_STORM ? 60 : 40;
+        for (int i = 0; i < n; i++) {
+            float px = fmodf(i * 97.3f + t * (g.weather == W_STORM ? 340 : 260), (float)r.width);
+            float py = fmodf(i * 53.7f + t * (g.weather == W_STORM ? 500 : 420), (float)r.height);
+            DrawLine((int)(r.x + px), (int)(r.y + py), (int)(r.x + px) - 3, (int)(r.y + py) + 11,
+                     (Color){ 140, 162, 195, 110 });
         }
     } else if (g.weather == W_SNOW) {
-        for (int i = 0; i < 34; i++) {
-            float px = fmodf(i * 83.1f + sinf(t + i) * 14 + t * 30, (float)r.width);
-            float py = fmodf(i * 61.3f + t * 60, (float)r.height);
-            DrawRectangle((int)(r.x + px), (int)(r.y + py), 3, 3, (Color){ 230, 235, 240, 170 });
+        for (int i = 0; i < 36; i++) {
+            float px = fmodf(i * 83.1f + sinf(t + i) * 16 + t * 30, (float)r.width);
+            float py = fmodf(i * 61.3f + t * 62, (float)r.height);
+            DrawCircle((int)(r.x + px), (int)(r.y + py), 1.6f, (Color){ 232, 236, 242, 175 });
         }
     }
+    /* storm lightning flash */
+    if (g.weather == W_STORM) {
+        float cyc = fmodf(t, 3.7f);
+        if (cyc < 0.14f) DrawRectangleRec(r, ColorAlpha(WHITE, 0.28f * (1 - cyc / 0.14f)));
+    }
+
+    /* soft vignette */
+    DrawRectangleGradientV((int)r.x, (int)r.y, (int)r.width, 26, (Color){ 0, 0, 0, 90 }, (Color){ 0, 0, 0, 0 });
+    DrawRectangleGradientV((int)r.x, (int)(r.y + r.height) - 26, (int)r.width, 26, (Color){ 0, 0, 0, 0 }, (Color){ 0, 0, 0, 110 });
+
     EndScissorMode();
-    DrawRectangleLinesEx(r, 2, C_EDGE);
+    DrawRectangleRoundedLinesEx(r, 0.04f, 10, 2, C_EDGE);
 }
 
-/* ---- HUD ---- */
+/* ================= HUD ================= */
+static void weatherIcon(float x, float y) {
+    Color cl = (Color){ 150, 155, 168, 255 };
+    switch (g.weather) {
+        case W_CLEAR:
+            DrawCircleGradient((int)x, (int)y, 9, ColorAlpha(C_AMBER, 0.5f), ColorAlpha(C_AMBER, 0));
+            DrawCircle((int)x, (int)y, 5, C_AMBER);
+            break;
+        case W_CLOUDY:
+            DrawCircle((int)(x - 3), (int)y, 4, cl);
+            DrawCircle((int)(x + 2), (int)(y - 2), 5, cl);
+            DrawCircle((int)(x + 5), (int)y + 1, 4, cl);
+            break;
+        case W_RAIN:
+            DrawCircle((int)(x - 3), (int)(y - 2), 4, cl);
+            DrawCircle((int)(x + 2), (int)(y - 4), 5, cl);
+            DrawCircle((int)(x + 5), (int)(y - 1), 4, cl);
+            DrawLine((int)(x - 3), (int)(y + 4), (int)(x - 5), (int)(y + 9), (Color){ 120, 160, 220, 255 });
+            DrawLine((int)(x + 3), (int)(y + 4), (int)(x + 1), (int)(y + 9), (Color){ 120, 160, 220, 255 });
+            break;
+        case W_SNOW:
+            DrawCircle((int)(x - 3), (int)(y - 2), 4, cl);
+            DrawCircle((int)(x + 2), (int)(y - 4), 5, cl);
+            DrawCircle((int)(x + 5), (int)(y - 1), 4, cl);
+            DrawCircle((int)(x - 3), (int)(y + 7), 1.5f, WHITE);
+            DrawCircle((int)(x + 2), (int)(y + 9), 1.5f, WHITE);
+            DrawCircle((int)(x + 6), (int)(y + 6), 1.5f, WHITE);
+            break;
+        case W_STORM:
+            DrawCircle((int)(x - 3), (int)(y - 2), 4, cl);
+            DrawCircle((int)(x + 2), (int)(y - 4), 5, cl);
+            DrawCircle((int)(x + 5), (int)(y - 1), 4, cl);
+            DrawTriangle((Vector2){ x + 1, y + 3 }, (Vector2){ x + 5, y + 3 }, (Vector2){ x + 1, y + 10 }, C_AMBER);
+            break;
+    }
+}
 static void drawHeader(void) {
-    DrawRectangle(0, 0, SCREEN_W, 56, C_PANEL);
-    DrawRectangle(0, 55, SCREEN_W, 1, C_EDGE);
-    DrawText("DOOMSDAY SURVIVAL", 16, 16, 22, C_AMBER);
+    DrawRectangleGradientV(0, 0, SCREEN_W, 56, C_PANEL2, C_PANEL);
+    DrawRectangle(0, 54, SCREEN_W, 2, ColorAlpha(C_AMBER, 0.4f));
+    glowText("DOOMSDAY SURVIVAL", 16, 17, 22, C_AMBER);
     char dayBuf[32]; sprintf(dayBuf, "DAY %d", g.day);
-    DrawText(dayBuf, (SCREEN_W - MeasureText(dayBuf, 24)) / 2, 15, 24, C_TEXT);
-    char right[128];
-    sprintf(right, "%s   |   ACTION POINTS: %d/%d", WEATHER_NAME[g.weather], g.ap, MAX_AP);
-    DrawText(right, SCREEN_W - MeasureText(right, 16) - 16, 20, 16, C_DIM);
+    int dw = MeasureText(dayBuf, 24);
+    glowText(dayBuf, (SCREEN_W - dw) / 2, 16, 24, C_TEXT);
+    /* weather */
+    weatherIcon(SCREEN_W - 210, 28);
+    DrawText(WEATHER_NAME[g.weather], SCREEN_W - 196, 21, 15, C_DIM);
+    /* AP pips */
+    DrawText("AP", SCREEN_W - 96, 21, 14, C_DIM);
+    for (int i = 0; i < MAX_AP; i++) {
+        int px = SCREEN_W - 70 + i * 18;
+        if (i < g.ap) { DrawCircleGradient(px, 28, 7, ColorAlpha(C_AMBER, 0.6f), ColorAlpha(C_AMBER, 0)); DrawCircle(px, 28, 4.5f, C_AMBER); }
+        else DrawCircleLines(px, 28, 4.5f, C_EDGE);
+    }
 }
 static void drawStats(void) {
-    int x = 16, y = 68;
-    drawBar(x, y, 190, 12, g.st.health, (Color){ 110, 170, 90, 255 }, "HEALTH"); y += 40;
-    drawBar(x, y, 190, 12, g.st.sanity, (Color){ 130, 140, 210, 255 }, "SANITY"); y += 40;
-    drawBar(x, y, 190, 12, g.st.temp, tempColor(g.st.temp), "BODY TEMP"); y += 40;
-    drawBar(x, y, 190, 12, g.st.food, (Color){ 200, 180, 90, 255 }, "FULLNESS"); y += 40;
-    drawBar(x, y, 190, 12, g.st.water, (Color){ 90, 150, 220, 255 }, "HYDRATION"); y += 40;
-    char buf[64]; sprintf(buf, "Temp: %.1f C", 34.0f + g.st.temp * 0.06f);
-    DrawText(buf, x, y, 14, C_DIM);
+    int x = 16, y = 66;
+    drawBar(x, y, 190, g.st.health, disp[0], (Color){ 112, 176, 92, 255 }, "HEALTH", 0); y += 38;
+    drawBar(x, y, 190, g.st.sanity, disp[1], (Color){ 138, 146, 218, 255 }, "SANITY", 1); y += 38;
+    drawBar(x, y, 190, g.st.temp, disp[2], tempColor(g.st.temp), "BODY TEMP", 2); y += 38;
+    drawBar(x, y, 190, g.st.food, disp[3], (Color){ 208, 184, 92, 255 }, "FULLNESS", 3); y += 38;
+    drawBar(x, y, 190, g.st.water, disp[4], (Color){ 96, 156, 226, 255 }, "HYDRATION", 4); y += 38;
+    char buf[64]; sprintf(buf, "Body: %.1f C", 34.0f + g.st.temp * 0.06f);
+    DrawText(buf, x, y, 13, C_DIM);
 }
-static void invRow(int x, int y, const char *name, int val) {
-    DrawText(name, x, y, 13, C_TEXT);
+static void invChip(int x, int y, Color c) {
+    DrawRectangleRounded((Rectangle){ x, y, 9, 9 }, 0.3f, 2, c);
+    DrawRectangleRoundedLinesEx((Rectangle){ x, y, 9, 9 }, 0.3f, 2, 1, ColorAlpha(C_EDGE, 0.9f));
+}
+static void invRow(int x, int y, const char *name, int val, Color chip) {
+    invChip(x, y + 1, chip);
+    DrawText(name, x + 15, y, 13, val > 0 ? C_TEXT : C_DIM);
     char buf[16]; sprintf(buf, "x%d", val);
-    DrawText(buf, x + 108, y, 13, val > 0 ? C_AMBER : C_DIM);
+    DrawText(buf, x + 112, y, 13, val > 0 ? C_AMBER : C_DIM);
 }
 static void drawInventory(void) {
-    int x = 16, y = 296;
-    DrawRectangle(8, 272, 284, 260, C_PANEL);
-    DrawRectangleLines(8, 272, 284, 260, C_EDGE);
-    DrawText("SUPPLIES", x, y - 22, 18, C_AMBER);
-    /* GEAR button in the panel header */
-    if (btn((Rectangle){ 214, 276, 72, 22 }, "GEAR", 12, (Color){ 50, 60, 60, 255 }, true,
-            "View your clothing, blanket and shelter warmth.")) actGearOpen();
+    Rectangle p = { 8, 272, 284, 260 };
+    panel(p);
+    DrawText("SUPPLIES", 16, 278, 17, C_AMBER);
+    if (btn((Rectangle){ 214, 276, 72, 22 }, "GEAR", 12, (Color){ 52, 62, 62, 255 }, true,
+            "View your clothing, blanket and shelter warmth.", 8)) actGearOpen();
 
-    int lx = 16, rx = 152;
-    DrawText("FOOD", lx, y - 2, 12, C_DIM);
-    invRow(lx, y + 14, "Canned Food", g.inv.food[0]);
-    invRow(lx, y + 32, "Snack", g.inv.food[1]);
-    invRow(lx, y + 50, "Hot Meal", g.inv.food[2]);
-    DrawText("WATER", lx, y + 72, 12, C_DIM);
-    invRow(lx, y + 88, "Clean Water", g.inv.drink[0]);
-    invRow(lx, y + 106, "Soda", g.inv.drink[1]);
-    invRow(lx, y + 124, "Coffee", g.inv.drink[2]);
+    int lx = 16, rx = 152, y = 300;
+    DrawText("FOOD", lx, y - 4, 11, C_DIM);
+    invRow(lx, y + 12, "Canned Food", g.inv.food[0], (Color){ 208, 184, 92, 255 });
+    invRow(lx, y + 30, "Snack", g.inv.food[1], (Color){ 226, 150, 80, 255 });
+    invRow(lx, y + 48, "Hot Meal", g.inv.food[2], (Color){ 226, 110, 70, 255 });
+    DrawText("DRINKS", lx, y + 70, 11, C_DIM);
+    invRow(lx, y + 86, "Clean Water", g.inv.drink[0], (Color){ 96, 156, 226, 255 });
+    invRow(lx, y + 104, "Soda", g.inv.drink[1], (Color){ 150, 110, 200, 255 });
+    invRow(lx, y + 122, "Coffee", g.inv.drink[2], (Color){ 150, 105, 70, 255 });
 
-    DrawText("GEAR", rx, y - 2, 12, C_DIM);
-    invRow(rx, y + 14, "Medkit", g.inv.medkit);
-    invRow(rx, y + 32, "Fuel", g.inv.fuel);
-    invRow(rx, y + 50, "Clothes", g.inv.cloth);
-    invRow(rx, y + 68, "Ammo", g.inv.ammo);
-    invRow(rx, y + 86, "Scrap", g.inv.scrap);
-    invRow(rx, y + 104, "Blanket", g.inv.blanket);
-    invRow(rx, y + 122, "Shelter", g.inv.shelter);
-    if (g.fire) DrawText("* Fire burning tonight *", lx, y + 150, 12, (Color){ 240, 150, 60, 255 });
+    DrawText("GEAR & TOOLS", rx, y - 4, 11, C_DIM);
+    invRow(rx, y + 12, "Medkit", g.inv.medkit, (Color){ 210, 80, 80, 255 });
+    invRow(rx, y + 30, "Fuel", g.inv.fuel, (Color){ 110, 170, 90, 255 });
+    invRow(rx, y + 48, "Clothes", g.inv.cloth, (Color){ 90, 170, 170, 255 });
+    invRow(rx, y + 66, "Ammo", g.inv.ammo, (Color){ 160, 160, 165, 255 });
+    invRow(rx, y + 84, "Scrap", g.inv.scrap, (Color){ 175, 170, 150, 255 });
+    invRow(rx, y + 102, "Blanket", g.inv.blanket, (Color){ 120, 130, 200, 255 });
+    invRow(rx, y + 120, "Shelter", g.inv.shelter, (Color){ 100, 160, 110, 255 });
+    if (g.fire) DrawText("* Fire burning tonight *", lx, y + 148, 12, (Color){ 242, 150, 60, 255 });
 }
 static void drawLog(void) {
-    DrawRectangle(308, 296, 644, 116, C_PANEL);
-    DrawRectangleLines(308, 296, 644, 116, C_EDGE);
+    Rectangle p = { 308, 296, 644, 116 };
+    panel(p);
     int start = g.logN > MAX_LOG ? g.logN - MAX_LOG : 0;
     for (int i = 0; i < MAX_LOG; i++) {
         int idx = start + i;
         if (idx >= g.logN) break;
-        DrawText(g.log[idx % MAX_LOG], 320, 306 + i * 18, 13,
-                 idx == g.logN - 1 ? C_TEXT : C_DIM);
+        bool latest = idx == g.logN - 1;
+        DrawCircle(322, 310 + i * 17, 2, latest ? C_AMBER : ColorAlpha(C_AMBER, 0.35f));
+        DrawText(g.log[idx % MAX_LOG], 332, 304 + i * 17, 13, latest ? C_TEXT : C_DIM);
     }
 }
 static void drawActions(void) {
     int bw = 152, bh = 48, gap = 8;
     int x0 = 314, y0 = 424;
     bool can = g.ap > 0 && g.state == ST_PLAY;
-    if (btn((Rectangle){ x0, y0, bw, bh }, "SEARCH", 16, (Color){ 60, 70, 50, 255 }, can,
-            "Pick a location to scavenge. Costs 1 AP.")) actSearchOpen();
-    if (btn((Rectangle){ x0 + bw + gap, y0, bw, bh }, "EAT", 16, (Color){ 70, 62, 40, 255 }, can && (g.inv.food[0]+g.inv.food[1]+g.inv.food[2]) > 0,
-            "Choose a food to eat. Costs 1 AP.")) actEatOpen();
-    if (btn((Rectangle){ x0 + 2 * (bw + gap), y0, bw, bh }, "DRINK", 16, (Color){ 45, 60, 80, 255 }, can && (g.inv.drink[0]+g.inv.drink[1]+g.inv.drink[2]) > 0,
-            "Choose a drink. Costs 1 AP.")) actDrinkOpen();
-    if (btn((Rectangle){ x0 + 3 * (bw + gap), y0, bw, bh }, "REST", 16, (Color){ 55, 55, 75, 255 }, can,
-            "Sanity +15, Health +5. Costs 1 AP.")) actRest();
+    if (btn((Rectangle){ x0, y0, bw, bh }, "SEARCH", 16, (Color){ 62, 74, 50, 255 }, can,
+            "Pick a location to scavenge. Costs 1 AP.", 0)) actSearchOpen();
+    if (btn((Rectangle){ x0 + bw + gap, y0, bw, bh }, "EAT", 16, (Color){ 74, 64, 40, 255 }, can && (g.inv.food[0]+g.inv.food[1]+g.inv.food[2]) > 0,
+            "Choose a food to eat. Costs 1 AP.", 1)) actEatOpen();
+    if (btn((Rectangle){ x0 + 2 * (bw + gap), y0, bw, bh }, "DRINK", 16, (Color){ 45, 62, 84, 255 }, can && (g.inv.drink[0]+g.inv.drink[1]+g.inv.drink[2]) > 0,
+            "Choose a drink. Costs 1 AP.", 2)) actDrinkOpen();
+    if (btn((Rectangle){ x0 + 3 * (bw + gap), y0, bw, bh }, "REST", 16, (Color){ 56, 56, 78, 255 }, can,
+            "Sanity +15, Health +5. Costs 1 AP.", 3)) actRest();
     int y1 = y0 + bh + gap;
-    if (btn((Rectangle){ x0, y1, bw, bh }, "MAKE FIRE", 16, (Color){ 80, 50, 30, 255 }, can && g.inv.fuel > 0,
-            "Warmth +20, Sanity +5. Burns 1 fuel, guards the night.")) actFire();
-    if (btn((Rectangle){ x0 + bw + gap, y1, bw, bh }, "HEAL", 16, (Color){ 80, 40, 40, 255 }, can && g.inv.medkit > 0,
-            "Health +30. Uses 1 medkit.")) actHeal();
-    if (btn((Rectangle){ x0 + 2 * (bw + gap), y1, bw, bh }, "CRAFT", 16, (Color){ 50, 60, 60, 255 }, can,
-            "Craft clothes, ammo, blankets, meals and more.")) actCraftOpen();
-    if (btn((Rectangle){ x0 + 3 * (bw + gap), y1, bw, bh }, "END DAY", 16, (Color){ 90, 70, 40, 255 }, g.state == ST_PLAY,
-            "Sleep. The night drains food, water and warmth.")) endDay();
+    if (btn((Rectangle){ x0, y1, bw, bh }, "MAKE FIRE", 16, (Color){ 84, 52, 30, 255 }, can && g.inv.fuel > 0,
+            "Warmth +20, Sanity +5. Burns 1 fuel, guards the night.", 4)) actFire();
+    if (btn((Rectangle){ x0 + bw + gap, y1, bw, bh }, "HEAL", 16, (Color){ 84, 40, 40, 255 }, can && g.inv.medkit > 0,
+            "Health +30. Uses 1 medkit.", 5)) actHeal();
+    if (btn((Rectangle){ x0 + 2 * (bw + gap), y1, bw, bh }, "CRAFT", 16, (Color){ 50, 62, 62, 255 }, can,
+            "Craft clothes, ammo, blankets, meals and more.", 6)) actCraftOpen();
+    if (btn((Rectangle){ x0 + 3 * (bw + gap), y1, bw, bh }, "END DAY", 16, (Color){ 94, 72, 40, 255 }, g.state == ST_PLAY,
+            "Sleep. The night drains food, water and warmth.", 7)) endDay();
 }
 
-/* ---- overlay screens ---- */
+/* ================= OVERLAY SCREENS ================= */
+static void dimBg(float alpha) {
+    DrawRectangle(0, 0, SCREEN_W, SCREEN_H, ColorAlpha(BLACK, alpha));
+}
+/* card with slide-in; returns offset y */
+static float card(Rectangle r, const char *title, const char *sub) {
+    float oy = (1.0f - eventT) * 36.0f;
+    Rectangle rr = { r.x, r.y + oy, r.width, r.height };
+    DrawRectangleRounded(rr, 0.05f, 12, ColorAlpha(C_PANEL, eventT));
+    DrawRectangleRoundedLinesEx(rr, 0.05f, 12, 2, ColorAlpha(C_AMBER, 0.85f * eventT));
+    /* header strip */
+    DrawRectangleRounded((Rectangle){ rr.x, rr.y, rr.width, 46 }, 0.3f, 12, ColorAlpha(C_PANEL2, eventT));
+    DrawRectangle((int)rr.x, (int)(rr.y + 44), (int)rr.width, 2, ColorAlpha(C_AMBER, 0.5f * eventT));
+    glowText(title, (int)rr.x + 24, (int)rr.y + 12, 21, C_AMBER);
+    if (sub && sub[0]) DrawText(sub, (int)rr.x + 24, (int)rr.y + 56, 13, C_DIM);
+    return oy;
+}
 static void drawEventScreen(void) {
     const Event *e = &EVENTS[g.curEvent];
-    DrawRectangle(0, 0, SCREEN_W, SCREEN_H, (Color){ 0, 0, 0, 170 });
-    Rectangle box = { 130, 130, 700, 280 };
-    DrawRectangleRec(box, C_PANEL);
-    DrawRectangleLinesEx(box, 2, C_AMBER);
-    DrawText(e->title, 160, 156, 26, C_AMBER);
-    DrawText(e->desc, 160, 200, 17, C_TEXT);
+    dimBg(0.62f * eventT);
+    card((Rectangle){ 130, 130, 700, 280 }, e->title, NULL);
+    float oy = (1.0f - eventT) * 36.0f;
+    DrawText(e->desc, 160, (int)(200 + oy), 17, C_TEXT);
     if (e->hasChoice) {
-        if (btn((Rectangle){ 160, 290, 300, 56 }, e->optA, 18, (Color){ 60, 70, 50, 255 }, true, e->resA))
+        if (btn((Rectangle){ 160, 290 + oy, 300, 56 }, e->optA, 18, (Color){ 62, 74, 50, 255 }, true, e->resA, 50))
             applyEventChoice(0);
-        if (btn((Rectangle){ 500, 290, 300, 56 }, e->optB, 18, (Color){ 80, 50, 40, 255 }, true, e->resB))
+        if (btn((Rectangle){ 500, 290 + oy, 300, 56 }, e->optB, 18, (Color){ 84, 52, 40, 255 }, true, e->resB, 51))
             applyEventChoice(1);
     } else {
-        if (btn((Rectangle){ 330, 290, 300, 56 }, e->optA, 18, (Color){ 60, 70, 50, 255 }, true, e->resA))
+        if (btn((Rectangle){ 330, 290 + oy, 300, 56 }, e->optA, 18, (Color){ 62, 74, 50, 255 }, true, e->resA, 50))
             applyEventChoice(0);
     }
-    DrawText("Hover an option to preview its outcome.", 160, 370, 13, C_DIM);
+    DrawText("Hover an option to preview its outcome.", 160, (int)(372 + oy), 13, C_DIM);
 }
 static void drawCraftScreen(void) {
-    DrawRectangle(0, 0, SCREEN_W, SCREEN_H, (Color){ 0, 0, 0, 170 });
-    Rectangle box = { 180, 90, 600, 380 };
-    DrawRectangleRec(box, C_PANEL);
-    DrawRectangleLinesEx(box, 2, C_AMBER);
-    DrawText("CRAFTING", 210, 112, 24, C_AMBER);
+    dimBg(0.62f * eventT);
     char res[64]; sprintf(res, "Scrap: %d   Cloth: %d   Fuel: %d", g.inv.scrap, g.inv.cloth, g.inv.fuel);
-    DrawText(res, 400, 118, 14, C_DIM);
+    float oy = card((Rectangle){ 180, 90, 600, 380 }, "CRAFTING", res);
     bool can = g.ap > 0;
-    int cx = 210, cy = 150, cw = 270, ch = 40, gx = 10, gy = 8;
+    int cx = 210, cy = 164, cw = 270, ch = 40, gx = 10, gy = 8;
     struct { const char *name, *tip; bool ok; void (*fn)(void); } recipes[] = {
         { "Clothes (3 scrap)", "Warm clothing: softens night cold. Costs 3 scrap.", can && g.inv.scrap >= 3, craftClothes },
         { "Ammo (2 scrap)", "3 bullets. Costs 2 scrap.", can && g.inv.scrap >= 2, craftAmmo },
@@ -664,127 +854,131 @@ static void drawCraftScreen(void) {
     int n = (int)(sizeof(recipes)/sizeof(recipes[0]));
     for (int i = 0; i < n; i++) {
         int col = i % 2, row = i / 2;
-        Rectangle r = { cx + col * (cw + gx), cy + row * (ch + gy), cw, ch };
-        if (btn(r, recipes[i].name, 13, (Color){ 55, 62, 55, 255 }, recipes[i].ok, recipes[i].tip))
+        Rectangle r = { cx + col * (cw + gx), cy + row * (ch + gy) + oy, cw, ch };
+        if (btn(r, recipes[i].name, 13, (Color){ 56, 64, 56, 255 }, recipes[i].ok, recipes[i].tip, 10 + i))
             recipes[i].fn();
     }
-    if (btn((Rectangle){ 400, 424, 160, 30 }, "BACK", 14, C_PANEL, true, "")) g.state = ST_PLAY;
+    if (btn((Rectangle){ 400, 424 + oy, 160, 30 }, "BACK", 14, C_PANEL2, true, "", 17)) g.state = ST_PLAY;
 }
 static void drawSearchScreen(void) {
-    DrawRectangle(0, 0, SCREEN_W, SCREEN_H, (Color){ 0, 0, 0, 170 });
-    Rectangle box = { 180, 90, 600, 380 };
-    DrawRectangleRec(box, C_PANEL);
-    DrawRectangleLinesEx(box, 2, C_AMBER);
-    DrawText("WHERE DO YOU SEARCH?", 210, 112, 24, C_AMBER);
-    DrawText("Each place holds different supplies. Costs 1 AP.", 210, 146, 14, C_DIM);
+    dimBg(0.62f * eventT);
+    float oy = card((Rectangle){ 180, 90, 600, 380 }, "WHERE DO YOU SEARCH?", "Each place holds different supplies. Costs 1 AP.");
     bool can = g.ap > 0;
     int cx = 210, cy = 176, cw = 270, ch = 52, gx = 10, gy = 10;
     for (int i = 0; i < LOC_COUNT; i++) {
         int col = i % 2, row = i / 2;
-        Rectangle r = { cx + col * (cw + gx), cy + row * (ch + gy), cw, ch };
+        Rectangle r = { cx + col * (cw + gx), cy + row * (ch + gy) + oy, cw, ch };
         char tip[160]; snprintf(tip, sizeof(tip), "%s  (risk %d%%)", LOCATIONS[i].desc, LOCATIONS[i].risk);
-        if (btn(r, LOCATIONS[i].name, 15, (Color){ 60, 70, 50, 255 }, can, tip)) actSearchAt(i);
+        if (btn(r, LOCATIONS[i].name, 15, (Color){ 62, 74, 50, 255 }, can, tip, 20 + i)) actSearchAt(i);
     }
-    if (btn((Rectangle){ 400, 424, 160, 30 }, "BACK", 14, C_PANEL, true, "")) g.state = ST_PLAY;
+    if (btn((Rectangle){ 400, 424 + oy, 160, 30 }, "BACK", 14, C_PANEL2, true, "", 25)) g.state = ST_PLAY;
 }
-
 static void drawGearScreen(void) {
-    DrawRectangle(0, 0, SCREEN_W, SCREEN_H, (Color){ 0, 0, 0, 170 });
-    Rectangle box = { 180, 90, 600, 380 };
-    DrawRectangleRec(box, C_PANEL);
-    DrawRectangleLinesEx(box, 2, C_AMBER);
-    DrawText("YOUR GEAR", 210, 112, 24, C_AMBER);
-    DrawText("Warmth gear you own. Each piece softens the night cold.", 210, 146, 14, C_DIM);
-
+    dimBg(0.62f * eventT);
+    float oy = card((Rectangle){ 180, 90, 600, 380 }, "YOUR GEAR", "Warmth gear you own. Each piece softens the night cold.");
     int y = 186;
-    struct { const char *name, *desc; int have; } gear[] = {
-        { "Clothes", "Layered warm clothing. Each piece reduces night cold by ~12%.", g.inv.cloth },
-        { "Blanket", "A thick blanket. Reduces night cold by 12%.", g.inv.blanket },
-        { "Shelter", "A sturdy shelter. Reduces night cold by 20%.", g.inv.shelter },
+    struct { const char *name, *desc; int have; Color c; } gear[] = {
+        { "Clothes", "Layered warm clothing. Each piece reduces night cold by ~12%.", g.inv.cloth, (Color){ 90, 170, 170, 255 } },
+        { "Blanket", "A thick blanket. Reduces night cold by 12%.", g.inv.blanket, (Color){ 120, 130, 200, 255 } },
+        { "Shelter", "A sturdy shelter. Reduces night cold by 20%.", g.inv.shelter, (Color){ 100, 160, 110, 255 } },
     };
     for (int i = 0; i < 3; i++) {
         bool have = gear[i].have > 0;
-        DrawRectangle(210, y, 540, 56, have ? (Color){ 45, 52, 45, 255 } : (Color){ 36, 38, 42, 255 });
-        DrawRectangleLines(210, y, 540, 56, have ? C_AMBER : C_EDGE);
-        DrawText(gear[i].name, 226, y + 8, 16, have ? C_TEXT : C_DIM);
+        Rectangle gr = { 210, y + i * 64 + oy, 540, 56 };
+        DrawRectangleRounded(gr, 0.1f, 8, have ? (Color){ 46, 54, 46, 255 } : (Color){ 36, 38, 42, 255 });
+        DrawRectangleRoundedLinesEx(gr, 0.1f, 8, 1.5f, have ? ColorAlpha(C_AMBER, 0.7f) : C_EDGE);
+        invChip(226, (int)gr.y + 10, gear[i].c);
+        DrawText(gear[i].name, 244, (int)gr.y + 8, 16, have ? C_TEXT : C_DIM);
         char cnt[32]; sprintf(cnt, have ? "OWNED x%d" : "NOT OWNED", gear[i].have);
-        DrawText(cnt, 226, y + 30, 12, have ? C_AMBER : C_DIM);
-        DrawText(gear[i].desc, 360, y + 20, 12, C_DIM);
-        y += 64;
+        DrawText(cnt, 244, (int)gr.y + 30, 12, have ? C_AMBER : C_DIM);
+        DrawText(gear[i].desc, 372, (int)gr.y + 20, 12, C_DIM);
     }
-    if (btn((Rectangle){ 400, 424, 160, 30 }, "BACK", 14, C_PANEL, true, "")) g.state = ST_PLAY;
+    if (btn((Rectangle){ 400, 424 + oy, 160, 30 }, "BACK", 14, C_PANEL2, true, "", 38)) g.state = ST_PLAY;
 }
-
 static void drawEatScreen(void) {
-    DrawRectangle(0, 0, SCREEN_W, SCREEN_H, (Color){ 0, 0, 0, 170 });
-    Rectangle box = { 230, 140, 500, 260 };
-    DrawRectangleRec(box, C_PANEL);
-    DrawRectangleLinesEx(box, 2, C_AMBER);
-    DrawText("EAT SOMETHING", 260, 162, 22, C_AMBER);
-    struct { const char *name; int qty; const char *tip; void (*fn)(int); } foods[] = {
-        { "Canned Food", g.inv.food[0], "Fullness +35, sanity +2.", actEatFood },
-        { "Snack", g.inv.food[1], "Fullness +15, sanity +8.", actEatFood },
-        { "Hot Meal", g.inv.food[2], "Fullness +50, sanity +5, warmth +6.", actEatFood },
+    dimBg(0.62f * eventT);
+    float oy = card((Rectangle){ 230, 140, 500, 260 }, "EAT SOMETHING", NULL);
+    struct { const char *name; int qty; const char *tip; Color c; } foods[] = {
+        { "Canned Food", g.inv.food[0], "Fullness +35, sanity +2.", (Color){ 208, 184, 92, 255 } },
+        { "Snack", g.inv.food[1], "Fullness +15, sanity +8.", (Color){ 226, 150, 80, 255 } },
+        { "Hot Meal", g.inv.food[2], "Fullness +50, sanity +5, warmth +6.", (Color){ 226, 110, 70, 255 } },
     };
     for (int i = 0; i < 3; i++) {
         char buf[96]; sprintf(buf, "%s  (x%d)", foods[i].name, foods[i].qty);
         bool ok = foods[i].qty > 0 && g.ap > 0;
-        if (btn((Rectangle){ 260, 200 + i * 56, 440, 44 }, buf, 15,
-                (Color){ 70, 62, 40, 255 }, ok, foods[i].tip)) foods[i].fn(i);
+        Rectangle br = { 260, 200 + i * 56 + oy, 440, 44 };
+        if (btn(br, buf, 15, (Color){ 74, 64, 40, 255 }, ok, foods[i].tip, 30 + i)) actEatFood(i);
     }
-    if (btn((Rectangle){ 400, 360, 160, 30 }, "BACK", 14, C_PANEL, true, "")) g.state = ST_PLAY;
+    if (btn((Rectangle){ 400, 360 + oy, 160, 30 }, "BACK", 14, C_PANEL2, true, "", 33)) g.state = ST_PLAY;
 }
 static void drawDrinkScreen(void) {
-    DrawRectangle(0, 0, SCREEN_W, SCREEN_H, (Color){ 0, 0, 0, 170 });
-    Rectangle box = { 230, 140, 500, 260 };
-    DrawRectangleRec(box, C_PANEL);
-    DrawRectangleLinesEx(box, 2, C_AMBER);
-    DrawText("DRINK SOMETHING", 260, 162, 22, C_AMBER);
-    struct { const char *name; int qty; const char *tip; void (*fn)(int); } drinks[] = {
-        { "Clean Water", g.inv.drink[0], "Hydration +40.", actDrinkItem },
-        { "Soda", g.inv.drink[1], "Hydration +25, sanity +6.", actDrinkItem },
-        { "Coffee", g.inv.drink[2], "Hydration +20, sanity +12, warmth +15.", actDrinkItem },
+    dimBg(0.62f * eventT);
+    float oy = card((Rectangle){ 230, 140, 500, 260 }, "DRINK SOMETHING", NULL);
+    struct { const char *name; int qty; const char *tip; } drinks[] = {
+        { "Clean Water", g.inv.drink[0], "Hydration +40." },
+        { "Soda", g.inv.drink[1], "Hydration +25, sanity +6." },
+        { "Coffee", g.inv.drink[2], "Hydration +20, sanity +12, warmth +15." },
     };
     for (int i = 0; i < 3; i++) {
         char buf[96]; sprintf(buf, "%s  (x%d)", drinks[i].name, drinks[i].qty);
         bool ok = drinks[i].qty > 0 && g.ap > 0;
-        if (btn((Rectangle){ 260, 200 + i * 56, 440, 44 }, buf, 15,
-                (Color){ 45, 60, 80, 255 }, ok, drinks[i].tip)) drinks[i].fn(i);
+        if (btn((Rectangle){ 260, 200 + i * 56 + oy, 440, 44 }, buf, 15,
+                (Color){ 45, 62, 84, 255 }, ok, drinks[i].tip, 34 + i)) actDrinkItem(i);
     }
-    if (btn((Rectangle){ 400, 360, 160, 30 }, "BACK", 14, C_PANEL, true, "")) g.state = ST_PLAY;
+    if (btn((Rectangle){ 400, 360 + oy, 160, 30 }, "BACK", 14, C_PANEL2, true, "", 37)) g.state = ST_PLAY;
 }
 
-/* ---- menu & game over ---- */
-static void drawMenu(void) {
-    DrawRectangle(0, 0, SCREEN_W, SCREEN_H, C_BG);
-    DrawText("DOOMSDAY", (SCREEN_W - MeasureText("DOOMSDAY", 52)) / 2, 120, 52, C_AMBER);
-    DrawText("SURVIVAL", (SCREEN_W - MeasureText("SURVIVAL", 52)) / 2, 176, 52, C_TEXT);
-    DrawText("Scavenge. Craft. Endure.", (SCREEN_W - MeasureText("Scavenge. Craft. Endure.", 18)) / 2, 250, 18, C_DIM);
+/* ================= MENU & GAME OVER ================= */
+static void drawMenu(float t) {
+    /* animated backdrop scene */
+    drawScene((Rectangle){ 0, 0, SCREEN_W, SCREEN_H }, t);
+    DrawRectangle(0, 0, SCREEN_W, SCREEN_H, ColorAlpha((Color){ 8, 9, 14, 255 }, 0.66f));
+
+    int ty = 118;
+    glowText("DOOMSDAY", (SCREEN_W - MeasureText("DOOMSDAY", 54)) / 2, ty, 54, C_AMBER);
+    glowText("SURVIVAL", (SCREEN_W - MeasureText("SURVIVAL", 54)) / 2, ty + 58, 54, C_TEXT);
+    DrawRectangle((SCREEN_W - 240) / 2, ty + 128, 240, 2, ColorAlpha(C_AMBER, 0.6f));
+    const char *tag = "Scavenge. Craft. Endure.";
+    DrawText(tag, (SCREEN_W - MeasureText(tag, 18)) / 2, ty + 140, 18, C_DIM);
     char best[64]; sprintf(best, "Best run: %d days", g.bestDay);
-    DrawText(best, (SCREEN_W - MeasureText(best, 16)) / 2, 286, 16, C_DIM);
-    if (btn((Rectangle){ (SCREEN_W - 220) / 2, 330, 220, 56 }, "START", 22, (Color){ 60, 70, 50, 255 }, true,
-            "Begin your survival.")) startGame();
-    DrawText("A post-apocalyptic survival game", (SCREEN_W - MeasureText("A post-apocalyptic survival game", 13)) / 2, 420, 13, C_DIM);
+    DrawText(best, (SCREEN_W - MeasureText(best, 15)) / 2, ty + 168, 15, ColorAlpha(C_AMBER, 0.8f));
+
+    float pulse = 0.5f + 0.5f * sinf(t * 2.4f);
+    Rectangle sb = { (SCREEN_W - 220) / 2, 356, 220, 56 };
+    if (btn(sb, "START", 22, (Color){ 62, 74, 50, 255 }, true, "Begin your survival.", 40)) startGame();
+    if (hoverA[40] < 0.05f)
+        DrawRectangleRoundedLinesEx(sb, 0.14f, 10, 1 + pulse, ColorAlpha(C_AMBER, 0.25f + 0.3f * pulse));
+
+    DrawText("A post-apocalyptic survival game", (SCREEN_W - MeasureText("A post-apocalyptic survival game", 13)) / 2, 448, 13, C_DIM);
 }
 static void drawGameOver(void) {
-    DrawRectangle(0, 0, SCREEN_W, SCREEN_H, (Color){ 0, 0, 0, 200 });
-    Rectangle box = { 230, 130, 500, 280 };
-    DrawRectangleRec(box, C_PANEL);
-    DrawRectangleLinesEx(box, 2, C_AMBER);
+    dimBg(0.72f);
+    /* red vignette */
+    DrawRectangleGradientV(0, 0, SCREEN_W, 90, ColorAlpha((Color){ 120, 20, 20, 255 }, 0.35f), ColorAlpha((Color){ 120, 20, 20, 255 }, 0));
+    DrawRectangleGradientV(0, SCREEN_H - 90, SCREEN_W, 90, ColorAlpha((Color){ 120, 20, 20, 255 }, 0), ColorAlpha((Color){ 120, 20, 20, 255 }, 0.35f));
+
+    float oy = (1.0f - eventT) * 36.0f;
+    Rectangle box = { 230, 130 + oy, 500, 280 };
+    DrawRectangleRounded(box, 0.05f, 12, C_PANEL);
+    DrawRectangleRoundedLinesEx(box, 0.05f, 12, 2, ColorAlpha((Color){ 210, 90, 70, 255 }, 0.9f));
     const char *titles[] = { "", "YOU DIED", "YOUR MIND BROKE" };
     const char *descs[] = { "", "Your body gave out. The wasteland claims another.",
                             "The darkness won. You forgot why you survived." };
-    DrawText(titles[g.overReason], (SCREEN_W - MeasureText(titles[g.overReason], 32)) / 2, 170, 32, C_AMBER);
-    DrawText(descs[g.overReason], (SCREEN_W - MeasureText(descs[g.overReason], 14)) / 2, 220, 14, C_TEXT);
+    int tw = MeasureText(titles[g.overReason], 32);
+    glowText(titles[g.overReason], (SCREEN_W - tw) / 2, (int)(168 + oy), 32, (Color){ 226, 100, 76, 255 });
+    int dw = MeasureText(descs[g.overReason], 14);
+    DrawText(descs[g.overReason], (SCREEN_W - dw) / 2, (int)(218 + oy), 14, C_TEXT);
     char buf[64]; sprintf(buf, "You survived %d day%s.", g.day, g.day > 1 ? "s" : "");
-    DrawText(buf, (SCREEN_W - MeasureText(buf, 18)) / 2, 256, 18, C_TEXT);
+    int bw2 = MeasureText(buf, 18);
+    DrawText(buf, (SCREEN_W - bw2) / 2, (int)(254 + oy), 18, C_TEXT);
     sprintf(buf, "Best run: %d days", g.bestDay);
-    DrawText(buf, (SCREEN_W - MeasureText(buf, 14)) / 2, 288, 14, C_DIM);
-    if (btn((Rectangle){ 370, 330, 220, 46 }, "TRY AGAIN", 18, (Color){ 60, 70, 50, 255 }, true,
-            "Start a new run.")) startGame();
+    int bw3 = MeasureText(buf, 14);
+    DrawText(buf, (SCREEN_W - bw3) / 2, (int)(286 + oy), 14, C_DIM);
+    if (btn((Rectangle){ 370, 330 + oy, 220, 46 }, "TRY AGAIN", 18, (Color){ 62, 74, 50, 255 }, true,
+            "Start a new run.", 41)) startGame();
 }
 
-/* ---- main ---- */
+/* ================= MAIN ================= */
 int main(void) {
     InitWindow(SCREEN_W, SCREEN_H, "Doomsday Survival");
     InitAudioDevice();
@@ -797,16 +991,29 @@ int main(void) {
         g_tipShow = false;
         float t = (float)GetTime();
 
-        if (g.state == ST_PLAY && g.ap <= 0) {
-            /* auto prompt: nothing left to do */
+        /* animate overlay slide-in */
+        bool overlay = g.state != ST_PLAY && g.state != ST_MENU;
+        eventT = flerp(eventT, overlay ? 1.0f : 0.0f, 0.22f);
+        if (g.state != prevState) {
+            if (g.state == ST_EVENT || g.state == ST_CRAFT || g.state == ST_SEARCH ||
+                g.state == ST_EAT || g.state == ST_DRINK || g.state == ST_GEAR || g.state == ST_OVER)
+                eventT = 0;
+            prevState = g.state;
         }
+        /* animate stat bars */
+        disp[0] = flerp(disp[0], g.st.health, 0.18f);
+        disp[1] = flerp(disp[1], g.st.sanity, 0.18f);
+        disp[2] = flerp(disp[2], g.st.temp, 0.18f);
+        disp[3] = flerp(disp[3], g.st.food, 0.18f);
+        disp[4] = flerp(disp[4], g.st.water, 0.18f);
 
         BeginDrawing();
-        ClearBackground(C_BG);
+        ClearBackground(C_BG1);
 
         switch (g.state) {
-            case ST_MENU: drawMenu(); break;
+            case ST_MENU: drawMenu(t); break;
             case ST_PLAY:
+                DrawRectangleGradientV(0, 0, SCREEN_W, SCREEN_H, C_BG1, C_BG2);
                 drawHeader();
                 drawStats();
                 drawInventory();
@@ -814,14 +1021,25 @@ int main(void) {
                 drawLog();
                 drawActions();
                 break;
-            case ST_EVENT: drawHeader(); drawStats(); drawInventory(); drawScene((Rectangle){ 308, 68, 644, 216 }, t); drawLog(); drawActions(); drawEventScreen(); break;
-            case ST_CRAFT: drawHeader(); drawStats(); drawInventory(); drawScene((Rectangle){ 308, 68, 644, 216 }, t); drawLog(); drawActions(); drawCraftScreen(); break;
-            case ST_SEARCH: drawHeader(); drawStats(); drawInventory(); drawScene((Rectangle){ 308, 68, 644, 216 }, t); drawLog(); drawActions(); drawSearchScreen(); break;
-            case ST_EAT: drawHeader(); drawStats(); drawInventory(); drawScene((Rectangle){ 308, 68, 644, 216 }, t); drawLog(); drawActions(); drawEatScreen(); break;
-            case ST_DRINK: drawHeader(); drawStats(); drawInventory(); drawScene((Rectangle){ 308, 68, 644, 216 }, t); drawLog(); drawActions(); drawDrinkScreen(); break;
-            case ST_GEAR: drawHeader(); drawStats(); drawInventory(); drawScene((Rectangle){ 308, 68, 644, 216 }, t); drawLog(); drawActions(); drawGearScreen(); break;
-            case ST_OVER: drawHeader(); drawStats(); drawInventory(); drawScene((Rectangle){ 308, 68, 644, 216 }, t); drawLog(); drawActions(); drawGameOver(); break;
-            default: break;
+            default: {
+                DrawRectangleGradientV(0, 0, SCREEN_W, SCREEN_H, C_BG1, C_BG2);
+                drawHeader();
+                drawStats();
+                drawInventory();
+                drawScene((Rectangle){ 308, 68, 644, 216 }, t);
+                drawLog();
+                drawActions();
+                switch (g.state) {
+                    case ST_EVENT: drawEventScreen(); break;
+                    case ST_CRAFT: drawCraftScreen(); break;
+                    case ST_SEARCH: drawSearchScreen(); break;
+                    case ST_EAT: drawEatScreen(); break;
+                    case ST_DRINK: drawDrinkScreen(); break;
+                    case ST_GEAR: drawGearScreen(); break;
+                    case ST_OVER: drawGameOver(); break;
+                    default: break;
+                }
+            } break;
         }
 
         if (g.state != ST_OVER && g.st.health <= 0) { g.overReason = 1; g.state = ST_OVER; }
